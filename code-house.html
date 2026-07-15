@@ -215,10 +215,9 @@
     border:6px solid #FFFFFF; border-radius:8px; z-index:5;
     box-shadow:inset 0 0 0 2px rgba(0,0,0,.08);
   }
-  .window::before,.window::after{content:""; position:absolute; background:inherit; border-color:inherit;}
-  .window::before{left:50%; top:0; bottom:0; width:4px; margin-left:-2px; background:currentColor;}
-  .window::after{top:50%; left:0; right:0; height:4px; margin-top:-2px; background:currentColor;}
-  .window{color:#FFFFFF;}
+  .window::before,.window::after{content:""; position:absolute; border:0 solid; border-color:inherit;}
+  .window::before{left:50%; top:0; bottom:0; width:0; border-left-width:4px; margin-left:-2px;}
+  .window::after{top:50%; left:0; right:0; height:0; border-top-width:4px; margin-top:-2px;}
   .window.w1{left:96px;}
   .window.w2{left:268px;}
   .window.glow{
@@ -312,6 +311,12 @@
   .file-body{
     padding:12px 14px; font-family:ui-monospace,Menlo,Consolas,monospace;
     font-size:.86rem; line-height:1.65; color:var(--c-plain); white-space:pre; overflow-x:auto;
+    outline:none; caret-color:#7FD4FF;
+  }
+  .file-body:focus{background:rgba(127,212,255,.05); box-shadow:inset 0 0 0 1.5px rgba(127,212,255,.35); border-radius:0 0 12px 12px;}
+  .edit-note{
+    font-size:.78rem; color:#8A93A8; font-weight:700; text-align:center; padding:2px 6px 4px;
+    font-family:ui-rounded,"Trebuchet MS",sans-serif;
   }
   .tk-tag{color:var(--c-tag);} .tk-attr{color:var(--c-attr);} .tk-str{color:var(--c-str);}
   .tk-punct{color:var(--c-punct);} .tk-prop{color:var(--c-prop);} .tk-val{color:var(--c-val);}
@@ -389,6 +394,7 @@
       <div class="file-head"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span> script.js</div>
       <div class="file-body" id="jsBody"></div>
     </div>
+    <div class="edit-note">✏️ Click into the code to edit it — HTML &amp; CSS changes appear on the house live!</div>
   </div>
 </main>
 
@@ -509,22 +515,28 @@ function addPiece(key) {
     if (state.windows >= 2) return toast('That’s enough windows for this little house! 🪟');
     if (!state.pieces.has('walls')) return toast(NEED_MSG.walls);
     state.windows++;
-    spawnPart('window', 'window w' + state.windows + ' house-part paintable pop');
+    spawnFor('window');
     queueType(houseLines, def.tokens(state.windows));
   } else {
     if (state.pieces.has(key)) return toast('You already built the ' + def.name.toLowerCase() + '!');
     if (def.needs && !state.pieces.has(def.needs)) return toast(NEED_MSG[def.needs]);
     state.pieces.add(key);
-    if (key === 'garden') {
-      const g = spawnPart('garden', 'garden house-part pop');
-      g.textContent = '🌷🌻🌼🌷';
-    } else {
-      spawnPart(key, key + ' house-part ' + (key === 'chimney' || key === 'walls' || key === 'roof' || key === 'door' ? 'paintable ' : '') + 'pop');
-    }
+    spawnFor(key);
     queueType(houseLines, def.tokens());
   }
   $('#emptyMsg').style.display = 'none';
   renderPalette();
+}
+function spawnFor(key) {
+  if (key === 'window') {
+    return spawnPart('window', 'window w' + state.windows + ' house-part paintable pop');
+  }
+  if (key === 'garden') {
+    const g = spawnPart('garden', 'garden house-part pop');
+    g.textContent = '🌷🌻🌼🌷';
+    return g;
+  }
+  return spawnPart(key, key + ' house-part ' + (['chimney','walls','roof','door'].includes(key) ? 'paintable ' : '') + 'pop');
 }
 function spawnPart(id, className) {
   const el = document.createElement('div');
@@ -538,28 +550,43 @@ function spawnPart(id, className) {
 
 /* ================= CSS step ================= */
 const PAINTS = {
-  walls:  { label: 'Walls',  prop: 'background', apply: (el, v) => el.style.background = v,
+  walls:  { label: 'Walls',  prop: 'background',
             colors: ['linen','peachpuff','lightblue','palegreen','plum','salmon'] },
-  roof:   { label: 'Roof',   prop: 'background', apply: (el, v) => el.style.background = v,
+  roof:   { label: 'Roof',   prop: 'background',
             colors: ['tomato','slategray','seagreen','royalblue','orchid','goldenrod'] },
-  door:   { label: 'Door',   prop: 'background', apply: (el, v) => el.style.background = v,
+  door:   { label: 'Door',   prop: 'background',
             colors: ['crimson','teal','gold','saddlebrown','hotpink','midnightblue'] },
-  window: { label: 'Windows', prop: 'border-color', apply: (el, v) => { el.style.borderColor = v; el.style.color = v; },
+  window: { label: 'Windows', prop: 'border-color',
             colors: ['white','saddlebrown','navy','darkgreen','deeppink','black'] },
-  chimney:{ label: 'Chimney', prop: 'background', apply: (el, v) => el.style.background = v,
+  chimney:{ label: 'Chimney', prop: 'background',
             colors: ['sienna','dimgray','firebrick','cadetblue','darkolivegreen','rosybrown'] },
 };
 const cssRules = {}; // part -> {valueSpan}
 const chosen = {};   // part -> color
 
+/* live stylesheet — everything in styles.css really styles the house */
+const liveCss = document.createElement('style');
+document.head.appendChild(liveCss);
+function scopeCss(text) {
+  // prefix every selector with .lot so edits only affect the house scene
+  return text.replace(/(^|\})([^{}]+)\{/g, (m, brace, sel) =>
+    brace + sel.split(',').map(s => s.trim() ? '.lot ' + s.trim() : s).join(', ') + '{');
+}
+function applyPanelCss() {
+  liveCss.textContent = scopeCss(cssBody.textContent);
+}
+
 function paintPart(part, color) {
   chosen[part] = color;
-  document.querySelectorAll('[data-part="' + part + '"]').forEach(el => PAINTS[part].apply(el, color));
-  if (cssRules[part]) {
+  if (cssRules[part] && cssRules[part].valueSpan && !cssRules[part].valueSpan.isConnected) {
+    delete cssRules[part]; // rule was edited away by hand — write a fresh one
+  }
+  if (cssRules[part] && cssRules[part].valueSpan) {
     const vs = cssRules[part].valueSpan;
     vs.textContent = color;
     vs.classList.remove('flash'); void vs.offsetWidth; vs.classList.add('flash');
-  } else {
+    applyPanelCss();
+  } else if (!cssRules[part]) {
     cssRules[part] = { valueSpan: null };
     const prop = PAINTS[part].prop;
     typeChain = typeChain.then(async () => {
@@ -567,6 +594,8 @@ function paintPart(part, color) {
       const line = await typeTokens(cssBody, [T('  ', ''), T(prop, 'prop'), P(': '), T(color, 'val'), P(';')]);
       cssRules[part].valueSpan = line.querySelector('.tk-val');
       await typeTokens(cssBody, [P('}'), T('', '')]);
+      if (chosen[part] !== color) cssRules[part].valueSpan.textContent = chosen[part];
+      applyPanelCss();
     });
   }
   renderPalette();
@@ -817,6 +846,7 @@ $('#resetBtn').addEventListener('click', () => {
   $('#partyBall').style.display = 'none';
   $('#emptyMsg').style.display = 'grid';
   cssBody.innerHTML = ''; jsBody.innerHTML = '';
+  liveCss.textContent = '';
   typeChain = Promise.resolve();
   scaffoldHtml();
   state.step = 1;
@@ -824,6 +854,43 @@ $('#resetBtn').addEventListener('click', () => {
   renderPalette();
   toast('Fresh plot of land! 🌱');
 });
+
+/* ================= editable code panels ================= */
+[htmlBody, cssBody, jsBody].forEach(el => {
+  try { el.contentEditable = 'plaintext-only'; } catch (e) { el.contentEditable = 'true'; }
+  if (el.contentEditable !== 'plaintext-only' && el.contentEditable !== 'true') el.contentEditable = 'true';
+  el.spellcheck = false;
+});
+const debounce = (fn, ms) => { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; };
+
+/* CSS edits apply straight to the house */
+cssBody.addEventListener('input', debounce(applyPanelCss, 250));
+
+/* HTML edits rebuild the house parts */
+htmlBody.addEventListener('input', debounce(syncHouseFromPanel, 350));
+function syncHouseFromPanel() {
+  const text = htmlBody.textContent;
+  const has = name => new RegExp('class="[^"]*\\b' + name + '\\b', 'i').test(text);
+  ['walls', 'roof', 'door', 'chimney', 'garden'].forEach(k => {
+    const present = has(k);
+    const el = lot.querySelector('[data-part="' + k + '"]');
+    if (present && !el) { state.pieces.add(k); spawnFor(k); }
+    if (!present && el) {
+      state.pieces.delete(k);
+      el.remove();
+      if (k === 'door') $('#doorway').style.display = 'none';
+    }
+  });
+  const wCount = Math.min(2, (text.match(/class="[^"]*\bwindow\b/gi) || []).length);
+  while (state.windows < wCount) { state.windows++; spawnFor('window'); }
+  while (state.windows > wCount) {
+    const w = document.getElementById('part-window' + state.windows);
+    if (w) w.remove();
+    state.windows--;
+  }
+  $('#emptyMsg').style.display = (state.pieces.size || state.windows) ? 'none' : 'grid';
+  renderPalette();
+}
 
 /* init */
 scaffoldHtml();
